@@ -1,0 +1,106 @@
+# To run the Flask app, you'll need to install Flask:
+# !pip install Flask
+
+import joblib
+import pandas as pd
+from flask import Flask, request, jsonify
+
+app = Flask(__name__)
+
+# Load the trained model and feature names
+model = joblib.load('logistic_regression_model.pkl')
+feature_names = joblib.load('model_features.pkl')
+
+@app.route('/')
+def home():
+    return '<h1>Hemoglobin Prediction API</h1><p>Use the /predict endpoint to get predictions.</p>'
+
+@app.route('/predict', methods=['POST'])
+def predict():
+    try:
+        # Get JSON data from the request
+        data = request.get_json(force=True)
+
+        # Convert input data to a DataFrame
+        input_df = pd.DataFrame([data])
+
+        # --- Preprocessing steps (must match training preprocessing) ---
+
+        # 1. Handle 'model' categorical feature with one-hot encoding
+        #    Ensure all expected dummy columns are present, fill with 0 if not
+        model_dummies = pd.get_dummies(input_df['model'], prefix='model')
+        input_df = pd.concat([input_df.drop(columns=['model']), model_dummies], axis=1)
+
+        # 2. Align columns with the features the model was trained on
+        #    This is crucial to ensure the input data has the same columns in the same order
+        final_input = pd.DataFrame(columns=feature_names)
+        for col in feature_names:
+            if col in input_df.columns:
+                final_input[col] = input_df[col]
+            else:
+                final_input[col] = 0 # Fill missing dummy variables with 0
+
+        # Make prediction
+        prediction = model.predict(final_input)
+        prediction_proba = model.predict_proba(final_input)
+
+        # Prepare response
+        result = {
+            'prediction': int(prediction[0]), # 0 for low, 1 for normal/high
+            'probability_low_hb': prediction_proba[0][0],
+            'probability_normal_high_hb': prediction_proba[0][1]
+        }
+
+        return jsonify(result)
+
+    except Exception as e:
+        return jsonify({'error': str(e)}), 400
+
+# To run this Flask app in a Colab environment for testing, you typically use ngrok
+# For deployment, you would run `app.run(host='0.0.0.0', port=5000)`
+
+# To make this runnable in Colab (for demonstration/testing):
+# !pip install pyngrok
+# from pyngrok import ngrok
+# import threading
+
+# # Kill any existing ngrok tunnels
+# ngrok.kill()
+
+# # Set up ngrok tunnel
+# PORT = 5000
+# public_url = ngrok.connect(PORT, bind_tls=True).public_url
+# print(f" * ngrok tunnel available at: {public_url}")
+
+# # Start Flask app in a new thread
+# threading.Thread(target=app.run, kwargs={'use_reloader': False, 'port': PORT}).start()
+
+# You can then send POST requests to public_url/predict
+# Example usage in another cell after running this one:
+# import requests
+# import json
+
+# sample_data = {
+#     'mid_b_mean': 50.0,
+#     'mid_g_mean': 15.0,
+#     'mid_r_mean': 230.0,
+#     'mid_b_median': 48.0,
+#     'mid_g_median': 13.0,
+#     'mid_r_median': 228.0,
+#     'mid_l_mean': 100.0,
+#     'mid_a_mean': 50.0,
+#     'mid_br_mean': 70.0,
+#     'mid_l_median': 98.0,
+#     'mid_a_median': 48.0,
+#     'mid_br_median': 68.0,
+#     'mid_h_mean': 20.0,
+#     'mid_s_mean': 100.0,
+#     'mid_v_mean': 100.0,
+#     'mid_h_median': 18.0,
+#     'mid_s_median': 98.0,
+#     'mid_v_median': 98.0,
+#     'model': 'IN2011' # Example categorical value
+# }
+
+# response = requests.post(f"{public_url}/predict", json=sample_data)
+# print(response.json())
